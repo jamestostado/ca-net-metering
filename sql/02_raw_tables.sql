@@ -1,0 +1,180 @@
+-- =====================================================================
+-- 02_raw_tables.sql
+-- Purpose: Create one raw table per source. Every source column is TEXT,
+--          so loads never fail and values are stored exactly as received.
+--          Type conversion happens later in the 05_clean_*.sql scripts.
+--
+-- Column names are the source headers converted to snake_case
+-- (e.g. "Cost/Watt" -> cost_per_watt, "Storage Capacity (kWh)" ->
+-- storage_capacity_kwh). The full mapping is in docs/data_dictionary.md.
+--
+-- Run:  psql -d nem -f sql/02_raw_tables.sql
+-- Safe to re-run: IF NOT EXISTS skips tables that already exist.
+-- To rebuild a table from scratch, DROP it first (see 03_load_raw.sql).
+-- =====================================================================
+
+
+-- ---------------------------------------------------------------------
+-- California DGStats: Interconnected Applications (data as of 2026-10-31)
+--
+-- The download contains several CSV files whose headers DIFFER
+-- (see validation log V-004):
+--   * some files have a "Location ID" column, some do not
+--   * some list Generator 1-11, some only Generator 1-10
+--   * "Match Somah Application" / "Received Ca Rebate" appear in
+--     different orders
+-- This table holds the UNION of all columns (122). Each file is loaded
+-- with its own column list in 03_load_raw.sql; columns a file lacks
+-- stay NULL.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.dgstats_apps (
+    application_id                           text,
+    preceding_id                             text,
+    superceding_id                           text,
+    location_id                              text,
+    application_status                       text,
+    matched_csi_application_number           text,
+    utility                                  text,
+    service_city                             text,
+    service_zip                              text,
+    service_county                           text,
+    technology_type                          text,
+    system_size_dc                           text,
+    system_size_ac                           text,
+    storage_capacity_kwh                     text,
+    storage_size_kw                          text,
+    inverter_size_kw_ac                      text,
+    tilt                                     text,
+    azimuth                                  text,
+    mounting_method                          text,
+    tracking                                 text,
+    customer_sector                          text,
+    app_received_date                        text,
+    app_complete_date                        text,
+    app_approved_date                        text,
+    decommissioned_date                      text,
+    self_installer                           text,
+    installer_name                           text,
+    installer_phone                          text,
+    installer_city                           text,
+    installer_state                          text,
+    installer_zip                            text,
+    cslb_number                              text,
+    third_party_owned                        text,
+    third_party_owned_type                   text,
+    third_party_name                         text,
+    pace_financed                            text,
+    pace_financier                           text,
+    electric_vehicle                         text,
+    electric_vehicle_count                   text,
+    system_output_monitoring                 text,
+    system_output_reports_to_vendor          text,
+    system_output_monitoring_provider        text,
+    total_system_cost                        text,
+    itc_cost_basis                           text,
+    cost_per_watt                            text,
+    interconnection_program                  text,
+    nem_tariff                               text,
+    vnem_nemv_nemagg                         text,
+    nempv_or_nonnempv                        text,
+    vnem_id                                  text,
+    project_is_vnem_nemv_nemagg              text,
+    benefitting_accounts                     text,
+    received_ca_rebate                       text,
+    match_somah_application                  text,
+    incentive_program                        text,
+    rebate_amount                            text,
+    generator_model_1                        text,
+    generator_manufacturer_1                 text,
+    generator_quantity_1                     text,
+    generator_model_2                        text,
+    generator_manufacturer_2                 text,
+    generator_quantity_2                     text,
+    generator_model_3                        text,
+    generator_manufacturer_3                 text,
+    generator_quantity_3                     text,
+    generator_model_4                        text,
+    generator_manufacturer_4                 text,
+    generator_quantity_4                     text,
+    generator_model_5                        text,
+    generator_manufacturer_5                 text,
+    generator_quantity_5                     text,
+    generator_model_6                        text,
+    generator_manufacturer_6                 text,
+    generator_quantity_6                     text,
+    generator_model_7                        text,
+    generator_manufacturer_7                 text,
+    generator_quantity_7                     text,
+    generator_model_8                        text,
+    generator_manufacturer_8                 text,
+    generator_quantity_8                     text,
+    generator_model_9                        text,
+    generator_manufacturer_9                 text,
+    generator_quantity_9                     text,
+    generator_model_10                       text,
+    generator_manufacturer_10                text,
+    generator_quantity_10                    text,
+    generator_model_11                       text,
+    generator_manufacturer_11                text,
+    generator_quantity_11                    text,
+    inverter_model_1                         text,
+    inverter_manufacturer_1                  text,
+    inverter_quantity_1                      text,
+    inverter_model_2                         text,
+    inverter_manufacturer_2                  text,
+    inverter_quantity_2                      text,
+    inverter_model_3                         text,
+    inverter_manufacturer_3                  text,
+    inverter_quantity_3                      text,
+    inverter_model_4                         text,
+    inverter_manufacturer_4                  text,
+    inverter_quantity_4                      text,
+    inverter_model_5                         text,
+    inverter_manufacturer_5                  text,
+    inverter_quantity_5                      text,
+    inverter_model_6                         text,
+    inverter_manufacturer_6                  text,
+    inverter_quantity_6                      text,
+    inverter_model_7                         text,
+    inverter_manufacturer_7                  text,
+    inverter_quantity_7                      text,
+    inverter_model_8                         text,
+    inverter_manufacturer_8                  text,
+    inverter_quantity_8                      text,
+    inverter_model_9                         text,
+    inverter_manufacturer_9                  text,
+    inverter_quantity_9                      text,
+    inverter_model_10                        text,
+    inverter_manufacturer_10                 text,
+    inverter_quantity_10                     text,
+    inverter_model_11                        text,
+    inverter_manufacturer_11                 text,
+    inverter_quantity_11                     text,
+    -- lineage: which file each row came from, and when it was loaded
+    source_file                              text,
+    loaded_at                                timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.dgstats_apps IS
+  'DGStats Interconnected Applications, as received. Data current as of 2026-10-31. All source columns text.';
+
+
+-- ---------------------------------------------------------------------
+-- Net Surplus Compensation (NSC) rates: SCE, SDG&E, PG&E
+-- Stacked from the three scrapes WITHOUT standardizing. Month names,
+-- "$" signs, and SCE's "September 2026" rows are fixed in SQL later.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.nsc_rates (
+    utility      text,   -- 'SCE', 'SDG&E', 'PG&E' (added when stacking)
+    month_text   text,   -- as scraped: 'January', 'Jan.', 'September 2026'
+    year_text    text,   -- as scraped: '2026', '', '2024'
+    rate_text    text,   -- as scraped: '$0.01825', '0.05799'
+    source       text,   -- URL or PDF file name the row came from
+    loaded_at    timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.nsc_rates IS
+  'Monthly Net Surplus Compensation rates as scraped from SCE, SDG&E, and PG&E. All text.';
+
+-- Raw tables for EIA-861, EIA-930, ACS, NSRDB, NASA POWER, QFER, and
+-- Solar Footprints are added on Day 2, once each file's header is checked.
