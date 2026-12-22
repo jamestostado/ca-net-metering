@@ -178,3 +178,52 @@ COMMENT ON TABLE raw.nsc_rates IS
 
 -- Raw tables for EIA-861, EIA-930, ACS, NSRDB, NASA POWER, QFER, and
 -- Solar Footprints are added on Day 2, once each file's header is checked.
+
+
+-- ---------------------------------------------------------------------
+-- NREL/NLR NSRDB GOES TMY v4.0.0 (tmy-2024), hourly, 5 locations
+-- Built by the notebook from 5 single-point CSV downloads (one per
+-- location). location, utility, site_lat, site_lon and source_file are
+-- added by the notebook; all other columns are the API's own headers.
+-- Expected 8,760 rows per location (365 days x 24 hours, no leap day).
+-- Times are local standard time (utc=false), no daylight saving.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.nsrdb_tmy (
+    location               text,   -- e.g. 'fresno' (added by notebook)
+    utility                text,   -- IOU serving that location (added by notebook)
+    site_lat               text,   -- NSRDB grid cell actually used
+    site_lon               text,
+    year                   text,   -- source year TMY drew this month from
+    month                  text,
+    day                    text,
+    hour                   text,
+    minute                 text,
+    temperature            text,
+    alpha                  text,
+    aerosol_optical_depth  text,
+    asymmetry              text,
+    clearsky_dhi           text,
+    clearsky_dni           text,
+    clearsky_ghi           text,
+    cloud_fill_flag        text,
+    cloud_type             text,
+    dew_point              text,
+    dhi                    text,
+    dni                    text,
+    fill_flag              text,
+    ghi                    text,
+    ozone                  text,
+    relative_humidity      text,
+    solar_zenith_angle     text,
+    ssa                    text,
+    surface_albedo         text,
+    pressure               text,
+    precipitable_water     text,
+    wind_direction         text,
+    wind_speed             text,
+    source_file            text,   -- raw response file name (added by notebook)
+    loaded_at              timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.nsrdb_tmy IS
+  'NSRDB GOES TMY v4.0.0 (tmy-2024), hourly typical year for 5 IOU-territory locations. All text, as received.';
