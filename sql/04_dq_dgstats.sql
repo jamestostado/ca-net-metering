@@ -3,16 +3,122 @@
 -- Purpose: Data-quality checks on raw.dgstats_apps.
 --          Results are recorded in docs/validation_log.md.
 -- Run:  psql -d nem -f sql/04_dq_dgstats.sql
+--
+-- Raw columns are all TEXT. A value counts as "missing" if it is NULL
+-- or only spaces (an empty quoted field loads as '' rather than NULL).
 -- =====================================================================
 
--- V-006: total rows
+-- Show wide one-row results vertically, so they are readable.
+-- (psql commands such as \x cannot have a comment on the same line.)
+\x auto
+
+
+-- ---------------------------------------------------------------------
+-- V-006: row counts
 -- Expected 2,398,877 = sum over the 5 files of (wc -l minus header and footer)
+-- ---------------------------------------------------------------------
 SELECT COUNT(*) AS total_rows
 FROM raw.dgstats_apps;
 
--- V-006: rows by utility
 -- Should sum to the total; a NULL group would mean rows with no utility
 SELECT utility, COUNT(*) AS row_count
 FROM raw.dgstats_apps
 GROUP BY utility
 ORDER BY row_count DESC;
+
+
+-- ---------------------------------------------------------------------
+-- V-011: duplicate keys and table grain
+-- ---------------------------------------------------------------------
+-- (a) application_ids that appear more than once
+SELECT utility, application_id, COUNT(*) AS copies
+FROM raw.dgstats_apps
+GROUP BY utility, application_id
+HAVING COUNT(*) > 1
+ORDER BY copies DESC
+LIMIT 20;
+
+-- (b) the repeated IDs shown row by row
+SELECT application_id, technology_type, system_size_ac,
+       nempv_or_nonnempv, service_zip, mounting_method
+FROM raw.dgstats_apps
+WHERE application_id IN (
+    SELECT application_id
+    FROM raw.dgstats_apps
+    GROUP BY application_id
+    HAVING COUNT(*) > 1
+)
+ORDER BY application_id, technology_type;
+
+-- (c) grain test: is (utility, application_id, technology_type) unique?
+--     0 rows = yes
+SELECT utility, application_id, technology_type, COUNT(*) AS copies
+FROM raw.dgstats_apps
+GROUP BY utility, application_id, technology_type
+HAVING COUNT(*) > 1
+ORDER BY copies DESC
+LIMIT 20;
+
+
+-- ---------------------------------------------------------------------
+-- V-012: missing values in the columns the analysis depends on
+-- Pattern: COUNT(*) FILTER (WHERE <missing>) counts missing values per
+-- column in a single pass over the table.
+-- ---------------------------------------------------------------------
+SELECT
+    COUNT(*)                                                                    AS total_rows,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(application_id), '')    IS NULL)        AS missing_application_id,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(technology_type), '')   IS NULL)        AS missing_technology_type,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(customer_sector), '')   IS NULL)        AS missing_customer_sector,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(application_status), '') IS NULL)       AS missing_application_status,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(system_size_ac), '')    IS NULL)        AS missing_system_size_ac,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(system_size_dc), '')    IS NULL)        AS missing_system_size_dc,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(app_received_date), '') IS NULL)        AS missing_app_received_date,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(app_approved_date), '') IS NULL)        AS missing_app_approved_date,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(service_zip), '')       IS NULL)        AS missing_service_zip,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(service_county), '')    IS NULL)        AS missing_service_county,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(nem_tariff), '')        IS NULL)        AS missing_nem_tariff,
+    COUNT(*) FILTER (WHERE NULLIF(TRIM(decommissioned_date), '') IS NULL)      AS missing_decommissioned_date
+FROM raw.dgstats_apps;
+
+
+-- ---------------------------------------------------------------------
+-- V-013: category values (what codes actually appear?)
+-- Needed before filtering: e.g. is solar spelled 'Photovoltaic' everywhere?
+-- ---------------------------------------------------------------------
+SELECT 'technology_type' AS column_name, technology_type AS value, COUNT(*) AS row_count
+FROM raw.dgstats_apps GROUP BY technology_type
+UNION ALL
+SELECT 'customer_sector', customer_sector, COUNT(*)
+FROM raw.dgstats_apps GROUP BY customer_sector
+UNION ALL
+SELECT 'application_status', application_status, COUNT(*)
+FROM raw.dgstats_apps GROUP BY application_status
+UNION ALL
+SELECT 'nem_tariff', nem_tariff, COUNT(*)
+FROM raw.dgstats_apps GROUP BY nem_tariff
+ORDER BY column_name, row_count DESC;
+
+
+-- ---------------------------------------------------------------------
+-- V-014: value formats ("shapes")
+-- Pattern: replace every digit with 9 and every letter with A, then count
+-- the shapes. '9999-99-99' = ISO date; '99999' = 5-digit ZIP. Rare shapes
+-- point straight at malformed values.
+-- ---------------------------------------------------------------------
+SELECT 'app_approved_date' AS column_name,
+       REGEXP_REPLACE(REGEXP_REPLACE(app_approved_date, '[0-9]', '9', 'g'), '[A-Za-z]', 'A', 'g') AS shape,
+       COUNT(*) AS row_count,
+       MIN(app_approved_date) AS example
+FROM raw.dgstats_apps GROUP BY 2
+UNION ALL
+SELECT 'service_zip',
+       REGEXP_REPLACE(REGEXP_REPLACE(service_zip, '[0-9]', '9', 'g'), '[A-Za-z]', 'A', 'g'),
+       COUNT(*), MIN(service_zip)
+FROM raw.dgstats_apps GROUP BY 2
+UNION ALL
+SELECT 'system_size_ac',
+       REGEXP_REPLACE(REGEXP_REPLACE(system_size_ac, '[0-9]+', '9', 'g'), '[A-Za-z]', 'A', 'g'),
+       COUNT(*), MIN(system_size_ac)
+FROM raw.dgstats_apps GROUP BY 2
+ORDER BY column_name, row_count DESC;
