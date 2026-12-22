@@ -253,3 +253,35 @@ CREATE TABLE IF NOT EXISTS raw.eia861_net_metering (
 
 COMMENT ON TABLE raw.eia861_net_metering IS
   'EIA-861 net metering by utility (2025), long format, all text as in the workbook.';
+
+
+-- ---------------------------------------------------------------------
+-- U.S. Census ACS 5-year estimates, 2020-2024 (API year 2024),
+-- by ZIP Code Tabulation Area (ZCTA), all U.S. ZCTAs.
+-- Built by the notebook from the Census API. Column names are the ACS
+-- variable codes (lower-case); meanings are in docs/data_dictionary.md.
+-- Census uses large negative numbers (e.g. -666666666) as "no estimate"
+-- codes for medians; these are kept as received and handled in cleaning.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.acs_zcta (
+    zcta          text,   -- 5-digit ZCTA code
+    name          text,   -- e.g. 'ZCTA5 92407'
+    b01003_001e   text,   -- total population
+    b19013_001e   text,   -- median household income (inflation-adjusted dollars)
+    b19013_001m   text,   -- margin of error for median household income
+    b25003_001e   text,   -- occupied housing units
+    b25003_002e   text,   -- owner-occupied
+    b25003_003e   text,   -- renter-occupied
+    b25024_001e   text,   -- housing units (units in structure: total)
+    b25024_002e   text,   -- 1-unit, detached
+    b03002_001e   text,   -- population (Hispanic/Latino origin by race: total)
+    b03002_003e   text,   -- White alone, not Hispanic or Latino
+    b03002_004e   text,   -- Black alone, not Hispanic or Latino
+    b03002_006e   text,   -- Asian alone, not Hispanic or Latino
+    b03002_012e   text,   -- Hispanic or Latino
+    acs_year      text,   -- API vintage (2024 = 2020-2024 5-year)
+    loaded_at     timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.acs_zcta IS
+  'ACS 5-year 2020-2024 by ZCTA (all U.S.), selected income, housing tenure, structure, race/ethnicity variables. All text.';
