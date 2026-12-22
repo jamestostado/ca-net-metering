@@ -227,3 +227,29 @@ CREATE TABLE IF NOT EXISTS raw.nsrdb_tmy (
 
 COMMENT ON TABLE raw.nsrdb_tmy IS
   'NSRDB GOES TMY v4.0.0 (tmy-2024), hourly typical year for 5 IOU-territory locations. All text, as received.';
+
+
+-- ---------------------------------------------------------------------
+-- EIA-861 Net Metering, utility level (Net_Metering_2025.xlsx,
+-- sheet "States- Utility Level"), reshaped wide -> long by
+-- analysis/01_convert_eia861.py. One row per utility x technology x
+-- measure x sector. Values unchanged ("." = no data, as in the workbook).
+-- Includes all states and EIA "State Adjustment" rows (utility 99999).
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.eia861_net_metering (
+    year                            text,
+    state                           text,
+    utility_number                  text,
+    utility_name                    text,
+    ba_code                         text,
+    photovoltaic_capacity_mw_type   text,   -- 'AC' or 'DC': how this utility reports PV capacity
+    technology                      text,   -- Photovoltaic, Battery, Wind, Other, All Technologies
+    measure                         text,   -- e.g. 'Capacity MW', 'Installations', 'Energy Sold Back MWh'
+    sector                          text,   -- Residential, Commercial, Industrial, Transportation, Total
+    value                           text,
+    source_file                     text,
+    loaded_at                       timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.eia861_net_metering IS
+  'EIA-861 net metering by utility (2025), long format, all text as in the workbook.';
