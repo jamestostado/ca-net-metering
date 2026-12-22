@@ -285,3 +285,27 @@ CREATE TABLE IF NOT EXISTS raw.acs_zcta (
 
 COMMENT ON TABLE raw.acs_zcta IS
   'ACS 5-year 2020-2024 by ZCTA (all U.S.), selected income, housing tenure, structure, race/ethnicity variables. All text.';
+
+
+-- ---------------------------------------------------------------------
+-- NASA POWER, regional monthly solar resource, 2011-2022
+-- Parameter ALLSKY_SFC_SW_DWN: all-sky surface shortwave downward
+-- irradiance, kWh/m^2/day (monthly means, plus annual ANN).
+-- Two downloads on a 1-degree grid: west of LA (63 points) and east of
+-- LA (20 points). -999 = missing (per file header).
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.nasa_power_monthly (
+    region       text,   -- 'west_la' or 'east_la' (from the file loaded)
+    parameter    text,
+    year         text,
+    lat          text,   -- grid cell centre
+    lon          text,
+    jan text, feb text, mar text, apr text, may text, jun text,
+    jul text, aug text, sep text, oct text, nov text, dec text,
+    ann          text,   -- annual mean
+    source_file  text,
+    loaded_at    timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.nasa_power_monthly IS
+  'NASA POWER ALLSKY_SFC_SW_DWN monthly means (kWh/m2/day), 2011-2022, 1-degree grid, west and east of LA. All text.';
