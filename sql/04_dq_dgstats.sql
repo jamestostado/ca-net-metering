@@ -122,3 +122,60 @@ SELECT 'system_size_ac',
        COUNT(*), MIN(system_size_ac)
 FROM raw.dgstats_apps GROUP BY 2
 ORDER BY column_name, row_count DESC;
+
+
+-- ---------------------------------------------------------------------
+-- V-015: solar rows by utility  (query written by J. Tostado)
+-- Solar = technology_type CONTAINS 'Photovoltaic' or 'Solar PV'.
+-- An exact match (= 'Photovoltaic') would miss >1.2M solar rows, because
+-- technology_type is a comma-separated list (see V-013).
+-- ---------------------------------------------------------------------
+SELECT utility, COUNT(*) AS solar_rows
+FROM raw.dgstats_apps
+WHERE (technology_type ILIKE '%Photovoltaic%' OR technology_type ILIKE '%Solar PV%')
+GROUP BY utility
+ORDER BY solar_rows DESC;
+
+
+-- ---------------------------------------------------------------------
+-- V-016: negative and zero system sizes, by status
+-- V-014 found 2,607 negative system_size_ac values. Are they errors, or
+-- do they mean something else (e.g. capacity removed on an expansion)?
+-- The ::numeric cast is safe here: V-014 showed every value is shaped
+-- 9.9 or -9.9.
+-- ---------------------------------------------------------------------
+SELECT application_status,
+       COUNT(*) FILTER (WHERE system_size_ac::numeric < 0)  AS negative_rows,
+       COUNT(*) FILTER (WHERE system_size_ac::numeric = 0)  AS zero_rows,
+       MIN(system_size_ac::numeric)                         AS smallest_value,
+       COUNT(*)                                             AS total_rows
+FROM raw.dgstats_apps
+GROUP BY application_status
+HAVING COUNT(*) FILTER (WHERE system_size_ac::numeric <= 0) > 0
+ORDER BY negative_rows DESC, zero_rows DESC;
+
+
+-- ---------------------------------------------------------------------
+-- V-017: which statuses have a decommission date?
+-- V-012 found 70,487 rows with a decommission date, but only ~6,400 rows
+-- with a 'Decommissioned*' status.
+-- ---------------------------------------------------------------------
+SELECT application_status,
+       COUNT(*)                                                               AS total_rows,
+       COUNT(*) FILTER (WHERE NULLIF(TRIM(decommissioned_date), '') IS NOT NULL) AS has_decommission_date
+FROM raw.dgstats_apps
+GROUP BY application_status
+ORDER BY has_decommission_date DESC;
+
+
+-- ---------------------------------------------------------------------
+-- V-018: where are the blank ZIP codes? (by utility, solar vs. not)
+-- 97,747 rows have no ZIP (V-012); they cannot join to Census data.
+-- ---------------------------------------------------------------------
+SELECT utility,
+       (technology_type ILIKE '%Photovoltaic%' OR technology_type ILIKE '%Solar PV%') AS is_solar,
+       COUNT(*)                                                         AS total_rows,
+       COUNT(*) FILTER (WHERE NULLIF(TRIM(service_zip), '') IS NULL)    AS blank_zip
+FROM raw.dgstats_apps
+GROUP BY utility, is_solar
+ORDER BY utility, is_solar DESC;
