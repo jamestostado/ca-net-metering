@@ -309,3 +309,102 @@ CREATE TABLE IF NOT EXISTS raw.nasa_power_monthly (
 
 COMMENT ON TABLE raw.nasa_power_monthly IS
   'NASA POWER ALLSKY_SFC_SW_DWN monthly means (kWh/m2/day), 2011-2022, 1-degree grid, west and east of LA. All text.';
+
+
+
+-- ---------------------------------------------------------------------
+-- EIA-930 hourly BALANCE files (all Lower-48 balancing authorities),
+-- 2019 and 2025, six-month files.
+-- The column layout CHANGED between years (validation log V-023):
+--   2019: 44 columns; hydro, solar and wind as single columns
+--   2025: 65 columns; hydro split from pumped storage, solar and wind
+--         split by "with/without integrated battery storage", plus
+--         battery storage, other/unknown storage and geothermal
+-- This table holds the UNION (74 columns). Each file is loaded with its
+-- own column list; columns a year does not have stay NULL.
+-- Column names are shortened from EIA's headers (ng_ = "Net Generation
+-- (MW) from"). EIA's 2025 header has a typo, "Solar witho Integrated
+-- Battery Storage (Adjusted)", mapped to ng_solar_with_battery_adjusted.
+-- Times: "Local Time at End of Hour" and "UTC Time at End of Hour".
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.eia930_balance (
+    balancing_authority                      text,
+    data_date                                text,
+    hour_number                              text,
+    local_time_at_end_of_hour                text,
+    utc_time_at_end_of_hour                  text,
+    demand_forecast_mw                       text,
+    demand_mw                                text,
+    net_generation_mw                        text,
+    total_interchange_mw                     text,
+    sum_valid_dibas_mw                       text,
+    demand_mw_imputed                        text,
+    net_generation_mw_imputed                text,
+    total_interchange_mw_imputed             text,
+    demand_mw_adjusted                       text,
+    net_generation_mw_adjusted               text,
+    total_interchange_mw_adjusted            text,
+    ng_coal                                  text,
+    ng_natural_gas                           text,
+    ng_nuclear                               text,
+    ng_petroleum                             text,
+    ng_hydro_excl_pumped                     text,
+    ng_pumped_storage                        text,
+    ng_solar_without_battery                 text,
+    ng_solar_with_battery                    text,
+    ng_wind_without_battery                  text,
+    ng_wind_with_battery                     text,
+    ng_battery_storage                       text,
+    ng_other_energy_storage                  text,
+    ng_unknown_energy_storage                text,
+    ng_geothermal                            text,
+    ng_other_fuel_sources                    text,
+    ng_unknown_fuel_sources                  text,
+    ng_coal_imputed                          text,
+    ng_natural_gas_imputed                   text,
+    ng_nuclear_imputed                       text,
+    ng_petroleum_imputed                     text,
+    ng_hydro_excl_pumped_imputed             text,
+    ng_pumped_storage_imputed                text,
+    ng_solar_without_battery_imputed         text,
+    ng_solar_with_battery_imputed            text,
+    ng_wind_without_battery_imputed          text,
+    ng_wind_with_battery_imputed             text,
+    ng_battery_storage_imputed               text,
+    ng_other_energy_storage_imputed          text,
+    ng_unknown_energy_storage_imputed        text,
+    ng_geothermal_imputed                    text,
+    ng_other_fuel_sources_imputed            text,
+    ng_unknown_fuel_sources_imputed          text,
+    ng_coal_adjusted                         text,
+    ng_natural_gas_adjusted                  text,
+    ng_nuclear_adjusted                      text,
+    ng_petroleum_adjusted                    text,
+    ng_hydro_excl_pumped_adjusted            text,
+    ng_pumped_storage_adjusted               text,
+    ng_solar_without_battery_adjusted        text,
+    ng_solar_with_battery_adjusted           text,
+    ng_wind_without_battery_adjusted         text,
+    ng_wind_with_battery_adjusted            text,
+    ng_battery_storage_adjusted              text,
+    ng_other_energy_storage_adjusted         text,
+    ng_unknown_energy_storage_adjusted       text,
+    ng_geothermal_adjusted                   text,
+    ng_other_fuel_sources_adjusted           text,
+    ng_unknown_fuel_sources_adjusted         text,
+    region                                   text,
+    ng_hydro_and_pumped                      text,
+    ng_solar                                 text,
+    ng_wind                                  text,
+    ng_hydro_and_pumped_imputed              text,
+    ng_solar_imputed                         text,
+    ng_wind_imputed                          text,
+    ng_hydro_and_pumped_adjusted             text,
+    ng_solar_adjusted                        text,
+    ng_wind_adjusted                         text,
+    source_file                              text,
+    loaded_at                                timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.eia930_balance IS
+  'EIA-930 hourly balance data, all Lower-48 BAs, 2019 and 2025 (union of two header layouts). All text.';
