@@ -78,6 +78,7 @@ SELECT
     -- identity
     m.utility_code                                          AS utility,
     TRIM(r.application_id)                                  AS application_id,
+    NULLIF(TRIM(r.location_id), '')                         AS location_id,      -- site ID; PGE and SDGE only (SCE files lack it, V-004)
     NULLIF(TRIM(r.preceding_id), '')                        AS preceding_id,
     NULLIF(TRIM(r.superceding_id), '')                      AS superceding_id,
     TRIM(r.technology_type)                                 AS technology_type,
