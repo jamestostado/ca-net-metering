@@ -10,6 +10,8 @@
 --   * Active = application_status = 'Interconnected' (V-017; decided 2026-12-23)
 --   * Size   = system sizes <= 0 kept as rows, but size_valid = false and
 --              excluded from capacity totals; no sign-flipping (V-016, V-019)
+--   * Net-metered = nem_tariff is not blank (V-028; decided 2026-12-23).
+--     STUDY POPULATION = in_study_population = solar AND active AND net-metered
 --   * Grain  = one row per utility + application_id + technology_type (V-011),
 --              enforced below by a primary key
 --
@@ -97,6 +99,10 @@ SELECT
      OR r.technology_type ILIKE '%Solar PV%')               AS is_solar,
     (r.application_status = 'Interconnected')               AS is_active,
     (r.technology_type ILIKE '%Battery%')                   AS has_storage,
+    (NULLIF(TRIM(r.nem_tariff), '') IS NOT NULL)            AS is_net_metered,
+    ((r.technology_type ILIKE '%Photovoltaic%' OR r.technology_type ILIKE '%Solar PV%')
+      AND r.application_status = 'Interconnected'
+      AND NULLIF(TRIM(r.nem_tariff), '') IS NOT NULL)       AS in_study_population,
 
     -- location
     CASE WHEN TRIM(r.service_zip) ~ '^[0-9]{5}$'
@@ -143,11 +149,12 @@ ALTER TABLE clean.dgstats_apps
 
 -- Indexes on the columns the analysis filters and groups by
 CREATE INDEX ON clean.dgstats_apps (is_solar, is_active);
+CREATE INDEX ON clean.dgstats_apps (in_study_population);
 CREATE INDEX ON clean.dgstats_apps (approved_year);
 CREATE INDEX ON clean.dgstats_apps (service_zip);
 
 COMMENT ON TABLE clean.dgstats_apps IS
-  'DGStats applications, typed and standardized. Grain: utility + application_id + technology_type. Flags: is_solar, is_active, size_valid, has_storage.';
+  'DGStats applications, typed and standardized. Grain: utility + application_id + technology_type. Flags: is_solar, is_active, is_net_metered, in_study_population, size_valid, has_storage.';
 
 
 -- ---------------------------------------------------------------------
@@ -174,15 +181,15 @@ JOIN clean.dgstats_apps c
   ON c.application_id = TRIM(r.application_id)
  AND c.technology_type = TRIM(r.technology_type);
 
--- 4c. The study population: active solar systems by utility
+-- 4c. The study population (solar AND active AND net-metered) by utility
 SELECT utility,
-       COUNT(*)                                          AS active_solar_systems,
+       COUNT(*)                                          AS study_population,
        COUNT(*) FILTER (WHERE NOT size_valid)            AS invalid_size,
        ROUND(SUM(system_size_ac_kw) FILTER (WHERE size_valid) / 1000, 1) AS capacity_mw_ac,
        MIN(app_approved_date)                            AS earliest_approval,
        MAX(app_approved_date)                            AS latest_approval
 FROM clean.dgstats_apps
-WHERE is_solar AND is_active
+WHERE in_study_population
 GROUP BY utility
 ORDER BY utility;
 
