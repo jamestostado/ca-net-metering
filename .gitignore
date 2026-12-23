@@ -14,3 +14,4 @@ __pycache__/
 # macOS
 .DS_Store
 dq_*_output.txt
+clean_*_output.txt
