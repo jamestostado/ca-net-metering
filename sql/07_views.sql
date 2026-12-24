@@ -1,0 +1,287 @@
+-- =====================================================================
+-- 07_views.sql
+-- Purpose: Analysis views: the only things the notebooks and the Power
+--          BI report read. Each view answers part of a research question
+--          (RQ) from docs/requirements.md. Views hold no data of their
+--          own; they always reflect the current clean tables.
+--
+-- Study population everywhere: clean.dgstats_apps.in_study_population
+--   (solar AND active AND net-metered; V-029).
+--
+-- Run:  psql -d nem -f sql/07_views.sql
+-- Safe to re-run: CREATE OR REPLACE / DROP ... IF EXISTS.
+-- =====================================================================
+
+\set ON_ERROR_STOP on
+\pset pager off
+
+
+-- ---------------------------------------------------------------------
+-- RQ1. Adoption over time, by utility
+-- New systems and MW by approval year, plus running totals.
+-- CAVEAT (survivorship): built from systems ACTIVE in Oct 2026, so earlier
+-- years exclude systems that were later decommissioned or replaced. The
+-- running total is "currently active systems approved by year X", not the
+-- number that existed at the end of year X.
+-- 2026 is a partial year (data through 2026-10-30): flagged.
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_adoption_by_year;
+CREATE VIEW analysis.v_adoption_by_year AS
+WITH yearly AS (
+    SELECT utility,
+           approved_year,
+           COUNT(*)                                                         AS new_systems,
+           ROUND(SUM(system_size_ac_kw) FILTER (WHERE size_valid) / 1000, 2) AS new_mw_ac
+    FROM clean.dgstats_apps
+    WHERE in_study_population
+    GROUP BY utility, approved_year
+)
+SELECT utility,
+       approved_year,
+       (approved_year = 2026)                                     AS is_partial_year,
+       new_systems,
+       new_mw_ac,
+       -- Window function: running total within each utility, in year order
+       SUM(new_systems) OVER (PARTITION BY utility ORDER BY approved_year) AS cumulative_systems,
+       SUM(new_mw_ac)   OVER (PARTITION BY utility ORDER BY approved_year) AS cumulative_mw_ac
+FROM yearly;
+
+COMMENT ON VIEW analysis.v_adoption_by_year IS
+  'RQ1: new and cumulative active net-metered solar systems and MW by approval year and utility. Survivorship caveat; 2026 partial.';
+
+
+-- RQ1 detail: same, split by customer sector and NEM tariff (long format
+-- for slicing in Power BI)
+DROP VIEW IF EXISTS analysis.v_adoption_detail;
+CREATE VIEW analysis.v_adoption_detail AS
+SELECT utility,
+       approved_year,
+       (approved_year = 2026)                                             AS is_partial_year,
+       COALESCE(customer_sector, 'Not Available')                         AS customer_sector,
+       nem_tariff,
+       has_storage,
+       COUNT(*)                                                           AS new_systems,
+       ROUND(SUM(system_size_ac_kw) FILTER (WHERE size_valid) / 1000, 3)  AS new_mw_ac,
+       ROUND(AVG(system_size_ac_kw) FILTER (WHERE size_valid), 2)         AS avg_size_kw_ac
+FROM clean.dgstats_apps
+WHERE in_study_population
+GROUP BY utility, approved_year, COALESCE(customer_sector, 'Not Available'), nem_tariff, has_storage;
+
+COMMENT ON VIEW analysis.v_adoption_detail IS
+  'RQ1: adoption by year, utility, sector, NEM tariff and storage pairing.';
+
+
+-- ---------------------------------------------------------------------
+-- RQ1 / dashboard: headline numbers per utility
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_study_population_summary;
+CREATE VIEW analysis.v_study_population_summary AS
+SELECT m.utility_code                                                     AS utility,
+       m.display_name,
+       COUNT(*)                                                           AS systems,
+       COUNT(*) FILTER (WHERE d.customer_sector = 'Residential')          AS residential_systems,
+       COUNT(*) FILTER (WHERE d.has_storage)                              AS systems_with_storage,
+       COUNT(*) FILTER (WHERE NOT d.size_valid)                           AS systems_invalid_size,
+       ROUND(SUM(d.system_size_ac_kw) FILTER (WHERE d.size_valid) / 1000, 1) AS mw_ac,
+       MIN(d.app_approved_date)                                           AS earliest_approval,
+       MAX(d.app_approved_date)                                           AS latest_approval
+FROM clean.dgstats_apps d
+JOIN clean.utility_map m ON m.utility_code = d.utility
+WHERE d.in_study_population
+GROUP BY m.utility_code, m.display_name;
+
+COMMENT ON VIEW analysis.v_study_population_summary IS
+  'Headline counts per utility for the study population (as of 2026-10-30).';
+
+
+-- ---------------------------------------------------------------------
+-- Validation: DGStats vs EIA-861 reconciliation (V-027, J. Tostado),
+-- end of 2025, net-metered population
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_reconciliation_2025;
+CREATE VIEW analysis.v_reconciliation_2025 AS
+WITH dg AS (
+    SELECT utility,
+           COUNT(*)                                                          AS dg_systems,
+           COUNT(DISTINCT location_id)                                       AS dg_sites,
+           ROUND(SUM(system_size_ac_kw) FILTER (WHERE size_valid) / 1000, 1) AS dg_mw
+    FROM clean.dgstats_apps
+    WHERE in_study_population AND approved_year <= 2025
+    GROUP BY utility
+),
+eia AS (
+    SELECT m.utility_code AS utility,
+           MAX(e.value) FILTER (WHERE e.measure = 'Installations') AS eia_systems,
+           MAX(e.value) FILTER (WHERE e.measure = 'Capacity MW')   AS eia_mw
+    FROM clean.eia861_net_metering e
+    JOIN clean.utility_map m ON e.utility_number = m.eia_utility_number
+    WHERE e.state = 'CA' AND e.technology = 'Photovoltaic'
+      AND e.sector = 'Total' AND NOT e.is_state_adjustment
+    GROUP BY m.utility_code
+)
+SELECT dg.utility,
+       dg.dg_systems,
+       NULLIF(dg.dg_sites, 0)                                               AS dg_sites,   -- SCE has no location_id
+       eia.eia_systems,
+       ROUND(100.0 * (dg.dg_systems - eia.eia_systems) / eia.eia_systems, 1) AS systems_pct_diff,
+       ROUND(100.0 * (NULLIF(dg.dg_sites, 0) - eia.eia_systems) / eia.eia_systems, 1) AS sites_pct_diff,
+       dg.dg_mw,
+       eia.eia_mw,
+       ROUND(100.0 * (dg.dg_mw - eia.eia_mw) / eia.eia_mw, 1)               AS mw_pct_diff
+FROM dg
+JOIN eia ON dg.utility = eia.utility;
+
+COMMENT ON VIEW analysis.v_reconciliation_2025 IS
+  'DGStats (net-metered, approved by 2025) vs EIA-861 2025, by utility: systems, sites, MW, % differences.';
+
+
+-- ---------------------------------------------------------------------
+-- RQ2 / RQ3. Net Surplus Compensation rates by month
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_nsc_rates;
+CREATE VIEW analysis.v_nsc_rates AS
+SELECT r.utility,
+       m.display_name,
+       r.rate_month,
+       EXTRACT(YEAR FROM r.rate_month)::int AS year,
+       r.rate_per_kwh
+FROM clean.nsc_rates r
+JOIN clean.utility_map m ON m.utility_code = r.utility;
+
+COMMENT ON VIEW analysis.v_nsc_rates IS
+  'RQ2/RQ3: monthly Net Surplus Compensation rate ($/kWh) by utility.';
+
+
+-- ---------------------------------------------------------------------
+-- RQ4. Equity: residential adoption by ZIP (ZCTA) with Census data
+-- Base = ZCTAs served by the three IOUs, approximated as ZCTAs with at
+-- least one DGStats application of any kind. (Using every CA ZCTA would
+-- count areas served by municipal utilities, e.g. LADWP, SMUD, as zero
+-- adoption, which would be wrong.)
+-- Adoption rate = residential study-population systems per 1,000
+-- owner-occupied housing units. Income quintile is computed across the
+-- ZCTAs in this view with a valid median income and >= 100 occupied units
+-- (very small ZCTAs give unstable rates).
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_zip_equity;
+CREATE VIEW analysis.v_zip_equity AS
+WITH iou_zips AS (
+    SELECT service_zip,
+           MODE() WITHIN GROUP (ORDER BY utility) AS main_utility   -- most common utility in the ZIP
+    FROM clean.dgstats_apps
+    WHERE service_zip IS NOT NULL
+    GROUP BY service_zip
+),
+res AS (
+    SELECT service_zip,
+           COUNT(*)                                                          AS residential_systems,
+           ROUND(SUM(system_size_ac_kw) FILTER (WHERE size_valid) / 1000, 3) AS residential_mw_ac,
+           COUNT(*) FILTER (WHERE nem_tariff = 'NBT')                        AS residential_nbt_systems,
+           COUNT(*) FILTER (WHERE third_party_owned = 'Yes')                 AS residential_tpo_systems
+    FROM clean.dgstats_apps
+    WHERE in_study_population AND customer_sector = 'Residential' AND service_zip IS NOT NULL
+    GROUP BY service_zip
+),
+joined AS (
+    SELECT a.zcta,
+           z.main_utility,
+           COALESCE(r.residential_systems, 0)        AS residential_systems,
+           COALESCE(r.residential_mw_ac, 0)          AS residential_mw_ac,
+           COALESCE(r.residential_nbt_systems, 0)    AS residential_nbt_systems,
+           COALESCE(r.residential_tpo_systems, 0)    AS residential_tpo_systems,
+           a.population, a.occupied_units, a.owner_occupied, a.renter_occupied,
+           a.median_hh_income, a.median_hh_income_moe,
+           a.owner_share, a.detached_share,
+           a.white_nh_share, a.black_nh_share, a.asian_nh_share, a.hispanic_share
+    FROM iou_zips z
+    JOIN clean.acs_zcta a ON a.zcta = z.service_zip
+    LEFT JOIN res r       ON r.service_zip = z.service_zip
+)
+SELECT j.*,
+       ROUND(1000.0 * residential_systems / NULLIF(owner_occupied, 0), 1)  AS systems_per_1000_owner_units,
+       ROUND(1000.0 * residential_systems / NULLIF(occupied_units, 0), 1)  AS systems_per_1000_households,
+       (median_hh_income IS NOT NULL AND occupied_units >= 100)            AS in_equity_sample,
+       CASE WHEN median_hh_income IS NOT NULL AND occupied_units >= 100
+            THEN NTILE(5) OVER (PARTITION BY (median_hh_income IS NOT NULL AND occupied_units >= 100)
+                                ORDER BY median_hh_income)
+       END                                                                  AS income_quintile   -- 1 = lowest
+FROM joined j;
+
+COMMENT ON VIEW analysis.v_zip_equity IS
+  'RQ4: residential net-metered solar per ZCTA (IOU-served) with ACS 2020-2024 income, tenure, housing, race/ethnicity; income quintile.';
+
+
+-- ---------------------------------------------------------------------
+-- RQ5. CAISO hourly demand and solar (the duck curve)
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_caiso_hourly;
+CREATE VIEW analysis.v_caiso_hourly AS
+SELECT hour_ending_pt, year, month, hour_pt,
+       CASE WHEN month IN (6, 7, 8, 9)  THEN 'Summer (Jun-Sep)'
+            WHEN month IN (3, 4, 5)     THEN 'Spring (Mar-May)'
+            WHEN month IN (10, 11)      THEN 'Fall (Oct-Nov)'
+            ELSE 'Winter (Dec-Feb)' END                     AS season,
+       demand_mw, solar_mw, wind_mw, natural_gas_mw, battery_mw,
+       demand_net_of_solar_mw
+FROM clean.caiso_hourly;
+
+COMMENT ON VIEW analysis.v_caiso_hourly IS
+  'RQ5: CAISO hourly demand, solar, wind, gas, battery and demand net of solar, 2019 and 2025, Pacific clock time.';
+
+-- Average day by year, season and hour: the duck-curve chart
+DROP VIEW IF EXISTS analysis.v_duck_curve;
+CREATE VIEW analysis.v_duck_curve AS
+SELECT year, season, hour_pt,
+       ROUND(AVG(demand_mw))              AS avg_demand_mw,
+       ROUND(AVG(solar_mw))               AS avg_solar_mw,
+       ROUND(AVG(demand_net_of_solar_mw)) AS avg_demand_net_of_solar_mw,
+       ROUND(AVG(battery_mw))             AS avg_battery_mw,
+       COUNT(*)                           AS hours_averaged
+FROM analysis.v_caiso_hourly
+GROUP BY year, season, hour_pt;
+
+COMMENT ON VIEW analysis.v_duck_curve IS
+  'RQ5: average hourly CAISO demand, solar and net demand by year and season.';
+
+
+-- ---------------------------------------------------------------------
+-- RQ2 / RQ3. Solar resource: typical-year hourly shape (NSRDB) and
+-- year-to-year variation (NASA POWER) at the 5 locations
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_solar_profile;
+CREATE VIEW analysis.v_solar_profile AS
+SELECT location, utility, month, hour AS hour_standard_time,
+       ROUND(AVG(ghi_w_m2), 1)       AS avg_ghi_w_m2,
+       ROUND(AVG(temperature_c), 1)  AS avg_temperature_c
+FROM clean.nsrdb_tmy
+GROUP BY location, utility, month, hour;
+
+COMMENT ON VIEW analysis.v_solar_profile IS
+  'RQ2/RQ3: typical-year average GHI and temperature by location, month and hour (local standard time).';
+
+DROP VIEW IF EXISTS analysis.v_solar_resource_annual;
+CREATE VIEW analysis.v_solar_resource_annual AS
+SELECT l.location, l.utility, p.year,
+       ROUND(AVG(p.ghi_kwh_m2_day), 3) AS mean_daily_ghi_kwh_m2
+FROM clean.location_nasa_cell l
+JOIN clean.nasa_power_monthly p
+  ON p.lat = l.cell_lat AND p.lon = l.cell_lon
+GROUP BY l.location, l.utility, p.year;
+
+COMMENT ON VIEW analysis.v_solar_resource_annual IS
+  'RQ2/RQ3: NASA POWER mean daily irradiance by location and year (2011-2022), simple mean of 12 monthly means.';
+
+
+-- ---------------------------------------------------------------------
+-- Check: list the views and their row counts
+-- ---------------------------------------------------------------------
+SELECT 'v_adoption_by_year'         AS view_name, COUNT(*) AS row_count FROM analysis.v_adoption_by_year
+UNION ALL SELECT 'v_adoption_detail',          COUNT(*) FROM analysis.v_adoption_detail
+UNION ALL SELECT 'v_study_population_summary', COUNT(*) FROM analysis.v_study_population_summary
+UNION ALL SELECT 'v_reconciliation_2025',      COUNT(*) FROM analysis.v_reconciliation_2025
+UNION ALL SELECT 'v_nsc_rates',                COUNT(*) FROM analysis.v_nsc_rates
+UNION ALL SELECT 'v_zip_equity',               COUNT(*) FROM analysis.v_zip_equity
+UNION ALL SELECT 'v_caiso_hourly',             COUNT(*) FROM analysis.v_caiso_hourly
+UNION ALL SELECT 'v_duck_curve',               COUNT(*) FROM analysis.v_duck_curve
+UNION ALL SELECT 'v_solar_profile',            COUNT(*) FROM analysis.v_solar_profile
+UNION ALL SELECT 'v_solar_resource_annual',    COUNT(*) FROM analysis.v_solar_resource_annual;
