@@ -408,3 +408,33 @@ CREATE TABLE IF NOT EXISTS raw.eia930_balance (
 
 COMMENT ON TABLE raw.eia930_balance IS
   'EIA-930 hourly balance data, all Lower-48 BAs, 2019 and 2025 (union of two header layouts). All text.';
+
+
+-- ---------------------------------------------------------------------
+-- EIA-861 Sales to Ultimate Customers, 2025 (Sales_Ult_Cust_2025.xlsx,
+-- sheet "States"), reshaped wide -> long by
+-- analysis/02_convert_eia861_sales.py. One row per utility row x sector x
+-- measure. Values unchanged, as text.
+-- A utility can have several rows per state: Part and Service Type
+-- (Bundled / Energy / Delivery) separate them.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.eia861_sales (
+    data_year       text,
+    utility_number  text,
+    utility_name    text,
+    part            text,
+    service_type    text,   -- Bundled, Energy, Delivery
+    data_type       text,   -- O = observed, I = imputed
+    state           text,
+    ownership       text,
+    ba_code         text,
+    sector          text,   -- RESIDENTIAL, COMMERCIAL, INDUSTRIAL, TRANSPORTATION, TOTAL
+    measure         text,   -- Revenues, Sales, Customers
+    unit            text,   -- Thousand Dollars, Megawatthours, Count
+    value           text,
+    source_file     text,
+    loaded_at       timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.eia861_sales IS
+  'EIA-861 2025 sales to ultimate customers by utility row, long format, all text as in the workbook.';
