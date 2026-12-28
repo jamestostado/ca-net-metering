@@ -179,3 +179,100 @@ SELECT utility,
 FROM raw.dgstats_apps
 GROUP BY utility, is_solar
 ORDER BY utility, is_solar DESC;
+
+-- V-038  Tariff vs. application received-date window (J. Tostado)
+-- Counts study-population systems whose received date falls outside the period
+-- when their NEM tariff accepted new applications.
+
+WITH base AS (                                      -- CTE 1: per-utility NEM 2.0 start
+    SELECT utility, nem_tariff, app_received_date,
+           CASE utility
+                WHEN 'PGE'  THEN DATE '2016-12-15'
+                WHEN 'SCE'  THEN DATE '2017-07-01'
+                WHEN 'SDGE' THEN DATE '2016-06-29'
+           END AS nem2_start
+    FROM clean.dgstats_apps
+    WHERE in_study_population
+),
+windows AS (                                        -- CTE 2: each row's allowed window
+    SELECT utility, nem_tariff, app_received_date,
+           CASE nem_tariff
+                WHEN 'NEM 1.0' THEN DATE '1996-01-01'
+                WHEN 'NEM 2.0' THEN nem2_start
+                WHEN 'NBT'     THEN DATE '2023-04-15'
+           END AS window_start,
+           CASE nem_tariff
+                WHEN 'NEM 1.0' THEN nem2_start - 1          -- day before NEM 2.0 opened
+                WHEN 'NEM 2.0' THEN DATE '2023-04-14'
+                WHEN 'NBT'     THEN NULL                    -- still open
+           END AS window_end
+    FROM base
+),
+labeled AS (                                        -- CTE 3: label each row
+    SELECT utility, nem_tariff,
+           CASE
+                WHEN app_received_date IS NULL         THEN 'no_date'
+                WHEN window_start IS NULL              THEN 'no_window'   -- e.g. 'NEM 1.0 & 2.0'
+                WHEN app_received_date <  window_start THEN 'before'
+                WHEN app_received_date >  window_end   THEN 'after'       -- NULL end never true
+                ELSE 'in'
+           END AS window_status
+    FROM windows
+)
+SELECT utility, nem_tariff,
+       COUNT(*)                                            AS total,
+       COUNT(*) FILTER (WHERE window_status = 'before')    AS before_window,
+       COUNT(*) FILTER (WHERE window_status = 'in')        AS in_window,
+       COUNT(*) FILTER (WHERE window_status = 'after')     AS after_window,
+       COUNT(*) FILTER (WHERE window_status = 'no_date')   AS no_date,
+       COUNT(*) FILTER (WHERE window_status = 'no_window') AS no_window
+FROM labeled
+GROUP BY utility, nem_tariff
+ORDER BY utility, nem_tariff;
+
+-- V-038b  After-window rows: received year and days to approval (J. Tostado)
+
+WITH base AS (                                      -- CTE 1: per-utility NEM 2.0 start
+    SELECT utility, nem_tariff, app_received_date, app_approved_date,
+           CASE utility
+                WHEN 'PGE'  THEN DATE '2016-12-15'
+                WHEN 'SCE'  THEN DATE '2017-07-01'
+                WHEN 'SDGE' THEN DATE '2016-06-29'
+           END AS nem2_start
+    FROM clean.dgstats_apps
+    WHERE in_study_population
+),
+windows AS (                                        -- CTE 2: each row's allowed window
+    SELECT utility, nem_tariff, app_received_date, app_approved_date,
+           CASE nem_tariff
+                WHEN 'NEM 1.0' THEN DATE '1996-01-01'
+                WHEN 'NEM 2.0' THEN nem2_start
+                WHEN 'NBT'     THEN DATE '2023-04-15'
+           END AS window_start,
+           CASE nem_tariff
+                WHEN 'NEM 1.0' THEN nem2_start - 1          -- day before NEM 2.0 opened
+                WHEN 'NEM 2.0' THEN DATE '2023-04-14'
+                WHEN 'NBT'     THEN NULL                    -- still open
+           END AS window_end
+    FROM base
+),
+labeled AS (                                        -- CTE 3: label each row
+    SELECT utility, nem_tariff, app_received_date, app_approved_date,
+           CASE
+                WHEN app_received_date IS NULL         THEN 'no_date'
+                WHEN window_start IS NULL              THEN 'no_window'   -- e.g. 'NEM 1.0 & 2.0'
+                WHEN app_received_date <  window_start THEN 'before'
+                WHEN app_received_date >  window_end   THEN 'after'       -- NULL end never true
+                ELSE 'in'
+           END AS window_status
+    FROM windows
+)
+SELECT utility, nem_tariff,
+       EXTRACT(YEAR FROM app_received_date) AS received_year,
+       COUNT(*) AS systems,
+       PERCENTILE_CONT(0.5) WITHIN GROUP
+          (ORDER BY app_approved_date - app_received_date) AS median_days_to_approval
+FROM labeled
+WHERE window_status = 'in' AND nem_tariff = 'NBT'
+GROUP BY utility, nem_tariff, EXTRACT(YEAR FROM app_received_date)
+ORDER BY utility, nem_tariff, received_year;
