@@ -438,3 +438,53 @@ CREATE TABLE IF NOT EXISTS raw.eia861_sales (
 
 COMMENT ON TABLE raw.eia861_sales IS
   'EIA-861 2025 sales to ultimate customers by utility row, long format, all text as in the workbook.';
+
+
+-- ---------------------------------------------------------------------
+-- Net Billing Tariff (NBT / Solar Billing Plan) export rates, MIDAS
+-- format (SCE and SDG&E CSV files), loaded unchanged.
+-- One row per hour (UTC) per rate component for ~20 years.
+-- RIN code: 'XX' + utility = generation component (e.g. USCA-XXSC);
+--           utility + 'XX' = delivery component (e.g. USCA-SCXX).
+-- ValueName (e.g. 'Jan Weekday HS17') = month, day type and hour start
+-- in Pacific prevailing time.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.nbt_export_midas (
+    rin          text,
+    rate_name    text,   -- NBT25, NBT00, ...
+    date_start   text,   -- UTC
+    time_start   text,   -- UTC
+    date_end     text,
+    time_end     text,
+    day_start    text,
+    day_end      text,
+    value_name   text,
+    value        text,   -- $/kWh exported
+    unit         text,
+    rate_type    text,
+    sector       text,
+    source_file  text,
+    loaded_at    timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.nbt_export_midas IS
+  'NBT export rates (MIDAS CSV) for SCE and SDG&E, hourly UTC rows, all text as received.';
+
+
+-- PG&E publishes EEC values only as PDF price sheets; extracted by
+-- analysis/03_convert_pge_eec_pdf.py (values as printed, without "$").
+CREATE TABLE IF NOT EXISTS raw.pge_eec_sheet (
+    utility        text,
+    rate_name      text,   -- NBT25 = 2025 interconnection application year
+    calendar_year  text,
+    month          text,   -- Jan ... Dec
+    day_type       text,   -- Weekday / Weekend (weekend includes holidays)
+    hour           text,   -- 0-23
+    component      text,   -- generation ("Energy Produced") / delivery ("Energy Delivered")
+    value          text,   -- $/kWh
+    source_file    text,
+    loaded_at      timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.pge_eec_sheet IS
+  'PG&E Solar Billing Plan EEC values extracted from the PDF price sheet. All text.';
