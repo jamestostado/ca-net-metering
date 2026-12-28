@@ -15,3 +15,5 @@ __pycache__/
 .DS_Store
 dq_*_output.txt
 clean_*_output.txt
+eia861/
+*_output.txt
