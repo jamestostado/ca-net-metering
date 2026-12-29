@@ -488,3 +488,33 @@ CREATE TABLE IF NOT EXISTS raw.pge_eec_sheet (
 
 COMMENT ON TABLE raw.pge_eec_sheet IS
   'PG&E Solar Billing Plan EEC values extracted from the PDF price sheet. All text.';
+
+
+-- ---------------------------------------------------------------------
+-- PVWatts V8 hourly AC output for a 1 kW DC rooftop system at each study
+-- location (analysis/11_fetch_pvwatts.ipynb). hour_index 0 = Jan 1 00:00
+-- local STANDARD time (station_tz -8). All text as received.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS raw.pvwatts_hourly (
+    location               text,
+    utility                text,   -- PG&E / SCE / SDG&E (as in raw.nsrdb_tmy)
+    lat                    text,
+    lon                    text,
+    hour_index             text,   -- 0-8759
+    ac_w                   text,   -- AC output in the hour, W (= Wh) per 1 kW DC
+    station_tz             text,
+    weather_file           text,
+    ac_annual_kwh          text,
+    capacity_factor        text,
+    param_system_capacity  text,
+    param_module_type      text,
+    param_array_type       text,
+    param_tilt             text,
+    param_azimuth          text,
+    param_losses           text,
+    source_file            text,
+    loaded_at              timestamptz DEFAULT now()
+);
+
+COMMENT ON TABLE raw.pvwatts_hourly IS
+  'PVWatts V8 hourly AC output (W per kW DC) by study location, typical year, local standard time. All text.';
