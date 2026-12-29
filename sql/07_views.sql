@@ -214,6 +214,9 @@ COMMENT ON VIEW analysis.v_zip_equity IS
 -- ---------------------------------------------------------------------
 -- RQ5. CAISO hourly demand and solar (the duck curve)
 -- ---------------------------------------------------------------------
+-- v_duck_curve is built on v_caiso_hourly, so drop the dependent view first
+-- (dependents before the views they read from; both are recreated below)
+DROP VIEW IF EXISTS analysis.v_duck_curve;
 DROP VIEW IF EXISTS analysis.v_caiso_hourly;
 CREATE VIEW analysis.v_caiso_hourly AS
 SELECT hour_ending_pt, year, month, hour_pt,
@@ -273,10 +276,58 @@ COMMENT ON VIEW analysis.v_solar_resource_annual IS
 
 
 -- ---------------------------------------------------------------------
+-- RQ1. Applications by RECEIVED month and NEM tariff
+-- The NBT applies to interconnection applications SUBMITTED on or after
+-- 2023-04-15 (D.22-12-056), so the tariff transition is shown by
+-- app_received_date, not approval date. 74 rows have no received date
+-- (V-012) and are left out of this view.
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_applications_monthly;
+CREATE VIEW analysis.v_applications_monthly AS
+SELECT utility,
+       DATE_TRUNC('month', app_received_date)::date                       AS received_month,
+       nem_tariff,
+       COUNT(*)                                                           AS systems,
+       ROUND(SUM(system_size_ac_kw) FILTER (WHERE size_valid) / 1000, 3)  AS mw_ac
+FROM clean.dgstats_apps
+WHERE in_study_population AND app_received_date IS NOT NULL
+GROUP BY utility, DATE_TRUNC('month', app_received_date), nem_tariff;
+
+COMMENT ON VIEW analysis.v_applications_monthly IS
+  'RQ1: active net-metered solar systems by application received month, utility and NEM tariff.';
+
+
+-- ---------------------------------------------------------------------
+-- RQ2 / RQ3. Savings-model inputs
+-- Average 2025 bundled residential price and usage per utility (EIA-861
+-- Sales, V-034) and the NBT25 export rates for model year 2027 (V-035/36).
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_retail_price_2025;
+CREATE VIEW analysis.v_retail_price_2025 AS
+SELECT utility, customers, avg_price_usd_per_kwh, avg_monthly_kwh_per_customer,
+       avg_monthly_kwh_per_customer * 12 AS avg_annual_kwh_per_customer
+FROM clean.retail_price_2025;
+
+COMMENT ON VIEW analysis.v_retail_price_2025 IS
+  'RQ3: 2025 bundled residential average price ($/kWh) and usage per customer, by utility (EIA-861).';
+
+DROP VIEW IF EXISTS analysis.v_nbt_export_rates_2027;
+CREATE VIEW analysis.v_nbt_export_rates_2027 AS
+SELECT utility, month, day_type, hour,
+       generation_usd_per_kwh, delivery_usd_per_kwh, total_usd_per_kwh
+FROM clean.nbt_export_rates
+WHERE rate_name = 'NBT25' AND calendar_year = 2027;
+
+COMMENT ON VIEW analysis.v_nbt_export_rates_2027 IS
+  'RQ2/RQ3: NBT25 export rates for calendar year 2027 by utility, month, day type and hour ($/kWh).';
+
+
+-- ---------------------------------------------------------------------
 -- Check: list the views and their row counts
 -- ---------------------------------------------------------------------
 SELECT 'v_adoption_by_year'         AS view_name, COUNT(*) AS row_count FROM analysis.v_adoption_by_year
 UNION ALL SELECT 'v_adoption_detail',          COUNT(*) FROM analysis.v_adoption_detail
+UNION ALL SELECT 'v_applications_monthly',     COUNT(*) FROM analysis.v_applications_monthly
 UNION ALL SELECT 'v_study_population_summary', COUNT(*) FROM analysis.v_study_population_summary
 UNION ALL SELECT 'v_reconciliation_2025',      COUNT(*) FROM analysis.v_reconciliation_2025
 UNION ALL SELECT 'v_nsc_rates',                COUNT(*) FROM analysis.v_nsc_rates
@@ -284,4 +335,6 @@ UNION ALL SELECT 'v_zip_equity',               COUNT(*) FROM analysis.v_zip_equi
 UNION ALL SELECT 'v_caiso_hourly',             COUNT(*) FROM analysis.v_caiso_hourly
 UNION ALL SELECT 'v_duck_curve',               COUNT(*) FROM analysis.v_duck_curve
 UNION ALL SELECT 'v_solar_profile',            COUNT(*) FROM analysis.v_solar_profile
-UNION ALL SELECT 'v_solar_resource_annual',    COUNT(*) FROM analysis.v_solar_resource_annual;
+UNION ALL SELECT 'v_solar_resource_annual',    COUNT(*) FROM analysis.v_solar_resource_annual
+UNION ALL SELECT 'v_retail_price_2025',        COUNT(*) FROM analysis.v_retail_price_2025
+UNION ALL SELECT 'v_nbt_export_rates_2027',    COUNT(*) FROM analysis.v_nbt_export_rates_2027;

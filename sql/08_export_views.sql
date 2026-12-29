@@ -23,6 +23,7 @@
 \copy (SELECT * FROM analysis.v_study_population_summary ORDER BY utility)                 TO 'v_study_population_summary.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT * FROM analysis.v_adoption_by_year ORDER BY utility, approved_year)          TO 'v_adoption_by_year.csv'         WITH (FORMAT csv, HEADER true)
 \copy (SELECT * FROM analysis.v_adoption_detail ORDER BY utility, approved_year)           TO 'v_adoption_detail.csv'          WITH (FORMAT csv, HEADER true)
+\copy (SELECT * FROM analysis.v_applications_monthly ORDER BY utility, received_month, nem_tariff) TO 'v_applications_monthly.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT * FROM analysis.v_reconciliation_2025 ORDER BY utility)                      TO 'v_reconciliation_2025.csv'      WITH (FORMAT csv, HEADER true)
 \copy (SELECT * FROM analysis.v_nsc_rates ORDER BY utility, rate_month)                    TO 'v_nsc_rates.csv'                WITH (FORMAT csv, HEADER true)
 \copy (SELECT * FROM analysis.v_zip_equity ORDER BY zcta)                                  TO 'v_zip_equity.csv'               WITH (FORMAT csv, HEADER true)
@@ -33,3 +34,5 @@
 
 -- Each \copy above prints "COPY n": the rows written. They should equal
 -- the row counts printed at the end of 07_views.sql.
+\copy (SELECT * FROM analysis.v_retail_price_2025 ORDER BY utility) TO 'v_retail_price_2025.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT * FROM analysis.v_nbt_export_rates_2027 ORDER BY utility, month, day_type, hour) TO 'v_nbt_export_rates_2027.csv' WITH (FORMAT csv, HEADER true)
