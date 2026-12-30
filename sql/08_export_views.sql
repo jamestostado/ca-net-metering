@@ -36,3 +36,4 @@
 -- the row counts printed at the end of 07_views.sql.
 \copy (SELECT * FROM analysis.v_retail_price_2025 ORDER BY utility) TO 'v_retail_price_2025.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT * FROM analysis.v_nbt_export_rates_2027 ORDER BY utility, month, day_type, hour) TO 'v_nbt_export_rates_2027.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT * FROM analysis.v_savings_model ORDER BY utility, self_share) TO 'v_savings_model.csv' WITH (FORMAT csv, HEADER true)

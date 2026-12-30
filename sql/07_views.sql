@@ -323,6 +323,82 @@ COMMENT ON VIEW analysis.v_nbt_export_rates_2027 IS
 
 
 -- ---------------------------------------------------------------------
+-- RQ2 / RQ3. Savings model (F-003), model year 2027
+-- Same model as sql/10_savings_model.sql (annual-totals step written by
+-- J. Tostado), saved as a view for export. A savings CTE computes each
+-- tariff's savings once, so payback divides by it instead of repeating
+-- the formula. Assumptions and sources: header of 10_savings_model.sql.
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS analysis.v_savings_model;
+CREATE VIEW analysis.v_savings_model AS
+WITH params AS (
+    SELECT 0.0265::numeric AS nem2_nbc_usd_per_kwh,   -- NEM 2.0 non-bypassable charges (SCE bill guide)
+           3.60::numeric   AS cost_usd_per_w          -- LBNL 2025 median, host-owned residential
+),
+size AS (                                             -- F-002 median system
+    SELECT utility,
+           PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY system_size_dc_kw)::numeric AS kw_dc
+    FROM clean.dgstats_apps
+    WHERE in_study_population AND size_valid
+      AND customer_sector = 'Residential'
+      AND approved_year BETWEEN 2023 AND 2025
+    GROUP BY utility
+),
+prod AS (                                             -- hourly kWh for that system
+    SELECT p.utility, p.hour_index, p.month, p.day_type, p.hour,
+           AVG(p.ac_kwh_per_kw) * s.kw_dc AS kwh
+    FROM clean.pvwatts_hourly p
+    JOIN size s ON s.utility = p.utility
+    GROUP BY p.utility, p.hour_index, p.month, p.day_type, p.hour, s.kw_dc
+),
+cases AS (
+    SELECT * FROM (VALUES (0.3), (0.5), (0.7)) AS c(self_share)
+),
+annual AS (
+    SELECT pr.utility, c.self_share,
+           SUM(pr.kwh)                                                   AS production_kwh,
+           SUM(pr.kwh * c.self_share)                                    AS self_kwh,
+           SUM(pr.kwh - (pr.kwh * c.self_share))                         AS export_kwh,
+           SUM((pr.kwh - (pr.kwh * c.self_share)) * e.total_usd_per_kwh) AS nbt_export_credit_usd
+    FROM prod pr
+    CROSS JOIN cases c
+    JOIN clean.nbt_export_rates e
+      ON e.utility = pr.utility AND e.month = pr.month AND e.day_type = pr.day_type
+     AND e.hour = pr.hour AND e.rate_name = 'NBT25' AND e.calendar_year = 2027
+    GROUP BY pr.utility, c.self_share
+),
+savings AS (                                          -- each formula written once
+    SELECT a.*, s.kw_dc, r.avg_price_usd_per_kwh,
+           a.production_kwh * r.avg_price_usd_per_kwh                     AS bill_no_solar_usd,
+           a.self_kwh * r.avg_price_usd_per_kwh
+             + a.export_kwh * (r.avg_price_usd_per_kwh - p.nem2_nbc_usd_per_kwh) AS savings_nem2_usd,
+           a.self_kwh * r.avg_price_usd_per_kwh + a.nbt_export_credit_usd AS savings_nbt_usd,
+           s.kw_dc * 1000 * p.cost_usd_per_w                              AS system_cost_usd
+    FROM annual a
+    JOIN size s                    USING (utility)
+    JOIN clean.retail_price_2025 r USING (utility)
+    CROSS JOIN params p
+)
+SELECT utility,
+       self_share,
+       ROUND(kw_dc, 2)                                            AS kw_dc,
+       ROUND(production_kwh)                                      AS annual_kwh,
+       ROUND(avg_price_usd_per_kwh, 4)                            AS retail_usd_per_kwh,
+       ROUND(bill_no_solar_usd)                                   AS bill_no_solar_usd,
+       ROUND(savings_nem2_usd)                                    AS savings_nem2_usd,
+       ROUND(savings_nbt_usd)                                     AS savings_nbt_usd,
+       ROUND(100 * (savings_nbt_usd - savings_nem2_usd) / savings_nem2_usd, 1) AS savings_change_pct,
+       ROUND(nbt_export_credit_usd / export_kwh, 4)               AS nbt_avg_export_usd_per_kwh,
+       ROUND(system_cost_usd)                                     AS system_cost_usd,
+       ROUND(system_cost_usd / savings_nem2_usd, 1)               AS payback_nem2_years,
+       ROUND(system_cost_usd / savings_nbt_usd, 1)                AS payback_nbt_years
+FROM savings;
+
+COMMENT ON VIEW analysis.v_savings_model IS
+  'F-003: illustrative typical-household annual savings and simple payback, NEM 2.0 vs NBT, model year 2027, by utility and self-consumption share.';
+
+
+-- ---------------------------------------------------------------------
 -- Check: list the views and their row counts
 -- ---------------------------------------------------------------------
 SELECT 'v_adoption_by_year'         AS view_name, COUNT(*) AS row_count FROM analysis.v_adoption_by_year
@@ -337,4 +413,5 @@ UNION ALL SELECT 'v_duck_curve',               COUNT(*) FROM analysis.v_duck_cur
 UNION ALL SELECT 'v_solar_profile',            COUNT(*) FROM analysis.v_solar_profile
 UNION ALL SELECT 'v_solar_resource_annual',    COUNT(*) FROM analysis.v_solar_resource_annual
 UNION ALL SELECT 'v_retail_price_2025',        COUNT(*) FROM analysis.v_retail_price_2025
-UNION ALL SELECT 'v_nbt_export_rates_2027',    COUNT(*) FROM analysis.v_nbt_export_rates_2027;
+UNION ALL SELECT 'v_nbt_export_rates_2027',    COUNT(*) FROM analysis.v_nbt_export_rates_2027
+UNION ALL SELECT 'v_savings_model',            COUNT(*) FROM analysis.v_savings_model;
